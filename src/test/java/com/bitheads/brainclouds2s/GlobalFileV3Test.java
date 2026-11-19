@@ -38,6 +38,17 @@ public class GlobalFileV3Test extends TestFixtureBase {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysGetGlobalFileList("", true, tr);
         assertSuccess("SysGetGlobalFileList", tr.getResult(_s2sClient));
+
+        // The tests below work inside s2s_test_folder; create it if this app doesn't have it yet.
+        TestResult lookup = new TestResult();
+        _s2sClient.getGlobalFileV3().sysLookupFolder("s2s_test_folder", lookup);
+        JSONObject found = lookup.getResult(_s2sClient);
+        if (found == null || found.optInt("status") != 200) {
+            TestResult create = new TestResult();
+            _s2sClient.getGlobalFileV3().sysCreateFolder("", -1, "s2s_test_folder",
+                    "S2S integration test root", false, create);
+            create.getResult(_s2sClient);
+        }
     }
 
     // -----------------------------------------------------------------------
