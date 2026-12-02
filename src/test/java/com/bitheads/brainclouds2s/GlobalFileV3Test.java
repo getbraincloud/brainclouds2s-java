@@ -13,6 +13,7 @@ import java.util.Collection;
 import java.util.List;
 
 import org.json.JSONObject;
+import org.junit.AfterClass;
 import org.junit.Test;
 import org.junit.runner.Description;
 import org.junit.runner.OrderWith;
@@ -69,6 +70,9 @@ public class GlobalFileV3Test extends TestFixtureBase {
     private static String gfv3FolderTreeId = "";
     private static String gfv3FileId = "";
     private static int gfv3FileVersion = 1;
+    // Unique per run so parallel runs on the same app don't collide.
+    private static final String FOLDER = "ut_" + java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    private static final String RENAMED = FOLDER + "_renamed";
 
     // -----------------------------------------------------------------------
     // Test 01 (parity: dotnet #8): SysGetGlobalFileList
@@ -108,7 +112,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     public void createFolder() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysCreateFolder(
-                "s2s_test_folder", -1, "s2s_test_folder_2",
+                "s2s_test_folder", -1, FOLDER,
                 "S2S integration test folder", false, tr);
         JSONObject result = tr.getResult(_s2sClient);
         assertSuccess("SysCreateFolder", result);
@@ -160,7 +164,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     public void getFileInfoSimple() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysGetFileInfoSimple(
-                "s2s_test_folder/s2s_test_folder_2", "s2s_test_file.txt", tr);
+                "s2s_test_folder/" + FOLDER, "s2s_test_file.txt", tr);
         assertSuccess("SysGetFileInfoSimple", tr.getResult(_s2sClient));
     }
 
@@ -171,7 +175,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     public void checkFilenameExists() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysCheckFilenameExists(
-                "s2s_test_folder/s2s_test_folder_2", "s2s_test_file.txt", tr);
+                "s2s_test_folder/" + FOLDER, "s2s_test_file.txt", tr);
         assertSuccess("SysCheckFilenameExists", tr.getResult(_s2sClient));
     }
 
@@ -182,7 +186,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     public void checkFullpathFilenameExists() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysCheckFullpathFilenameExists(
-                "s2s_test_folder/s2s_test_folder_2/s2s_test_file.txt", tr);
+                "s2s_test_folder/" + FOLDER + "/s2s_test_file.txt", tr);
         assertSuccess("SysCheckFullpathFilenameExists", tr.getResult(_s2sClient));
     }
 
@@ -227,7 +231,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     public void renameFolder() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysRenameFolder(
-                gfv3FolderTreeId, -1, "s2s_test_folder_renamed", tr);
+                gfv3FolderTreeId, -1, RENAMED, tr);
         assertSuccess("SysRenameFolder", tr.getResult(_s2sClient));
     }
 
@@ -238,7 +242,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     public void deleteGlobalFiles() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysDeleteGlobalFiles(
-                gfv3FolderTreeId, "s2s_test_folder/s2s_test_folder_renamed", -1, true, tr);
+                gfv3FolderTreeId, "s2s_test_folder/" + RENAMED, -1, true, tr);
         assertSuccess("SysDeleteGlobalFiles", tr.getResult(_s2sClient));
     }
 
@@ -249,8 +253,30 @@ public class GlobalFileV3Test extends TestFixtureBase {
     public void deleteFolder() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysDeleteFolder(
-                gfv3FolderTreeId, "s2s_test_folder/s2s_test_folder_renamed", -1, true, tr);
+                gfv3FolderTreeId, "s2s_test_folder/" + RENAMED, -1, true, tr);
         assertSuccess("SysDeleteFolder", tr.getResult(_s2sClient));
+    }
+
+    // Not a test: removes this run's folder if a step failed before deleteFolder.
+    @AfterClass
+    public static void cleanupFolder() {
+        BrainCloudS2S client = newClient(false, null);
+        TestResult auth = new TestResult();
+        client.authenticate(auth);
+        auth.getResult(client);
+        for (String name : new String[] { FOLDER, RENAMED }) {
+            String path = "s2s_test_folder/" + name;
+            TestResult lookup = new TestResult();
+            client.getGlobalFileV3().sysLookupFolder(path, lookup);
+            JSONObject found = lookup.getResult(client);
+            String treeId = found != null && found.optInt("status") == 200 && found.optJSONObject("data") != null
+                    ? found.getJSONObject("data").optString("treeId", "") : "";
+            if (treeId.isEmpty()) continue;
+            TestResult del = new TestResult();
+            client.getGlobalFileV3().sysDeleteFolder(treeId, path, -1, true, del);
+            del.getResult(client);
+        }
+        client.disconnect();
     }
 
     // -----------------------------------------------------------------------
