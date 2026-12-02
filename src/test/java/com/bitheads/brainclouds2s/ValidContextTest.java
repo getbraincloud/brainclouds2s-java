@@ -1,18 +1,24 @@
 package com.bitheads.brainclouds2s;
 
-import static org.junit.Assert.fail;
-
-import java.util.Date;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 
 import org.json.JSONObject;
 import org.junit.Test;
 
 public class ValidContextTest extends TestFixtureBase {
-    public ValidContextTest() {
-    }
 
-    int processedCount = 0;
-    int successCount = 0;
+    @Test
+    public void authenticate() {
+        TestResult tr = new TestResult();
+        _s2sClient.authenticate(tr);
+        JSONObject result = tr.getResult(_s2sClient);
+        assertNotNull(result);
+        assertEquals(200, result.getInt("status"));
+        assertNotNull(_s2sClient.getSessionId());
+    }
 
     @Test
     public void runScript() {
@@ -20,56 +26,55 @@ public class ValidContextTest extends TestFixtureBase {
     }
 
     @Test
-    public void successsiveCalls() {
-        JSONObject request = new JSONObject("{\"service\":\"time\",\"operation\":\"READ\",\"data\":{}}");
-
-        processedCount = 0;
-        successCount = 0;
-        IS2SCallback callback = (BrainCloudS2S context, JSONObject jsonData) -> {
-            if (jsonData != null && jsonData.getInt("status") == 200)
-            {
-                successCount++;
-            }
-            processedCount++;
-        };
-
-        // Queue many at once
-        _s2sClient.request(request, callback);
-        _s2sClient.request(request, callback);
-        _s2sClient.request(request, callback);
-        _s2sClient.request(request, callback);
-        _s2sClient.request(request, callback);
-        
-        Date startTime = new Date();
-        while (processedCount < 5) {
-            _s2sClient.runCallbacks();
-
-            // Check if we don't timeout (~20 seconds)
-            Date now = new Date();
-
-            if (now.getTime() - startTime.getTime() > 20 * 1000) {
-                fail("Timeout");
-                break;
-            }
-
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException e) {
-                e.printStackTrace();
-                break;
-            }
-        }
-
-        if (successCount != 5) fail("successCount != 5");
+    public void successiveCalls() {
+        runQueued(_s2sClient, 5, TIME_READ, TIME_READ, TIME_READ, TIME_READ, TIME_READ);
     }
 
     @Test
     public void badRequestJson() {
-        runSimpleExpectFail("Bad Request");
+        TestResult tr = new TestResult();
+        _s2sClient.request(new JSONObject(), tr);
+        JSONObject result = tr.getResult(_s2sClient);
+        assertNotNull("No callback for an empty request", result);
+        assertNotEquals(200, result.getInt("status"));
+        runSimple(TIME_READ);
     }
 
     @Test
     public void badRequest() {
         runSimpleExpectFail("{\"service\":\"bad_service\",\"operation\":\"bad_op\",\"data\":{}}");
+        runSimple(TIME_READ);
+    }
+
+    @Test
+    public void runScriptUnicode() {
+        String text = "Player wysłał(a) ci zaproszenie do znajomych — 日本語 ✓";
+        JSONObject request = new JSONObject()
+            .put("service", "script")
+            .put("operation", "RUN")
+            .put("data", new JSONObject()
+                .put("scriptName", "testScript2")
+                .put("scriptData", new JSONObject().put("text", text)));
+
+        TestResult tr = new TestResult();
+        _s2sClient.request(request, tr);
+        JSONObject result = tr.getResult(_s2sClient);
+        assertNotNull(result);
+        assertEquals(200, result.getInt("status"));
+    }
+
+    @Test
+    public void requestBeforeAuthFails() {
+        BrainCloudS2S client = newClient(false, null);
+        try {
+            TestResult tr = new TestResult();
+            client.request(new JSONObject(TIME_READ), tr);
+            JSONObject result = tr.getResult(client);
+            assertNotNull("No callback", result);
+            assertNotEquals(200, result.getInt("status"));
+            assertNull("Context authenticated itself", client.getSessionId());
+        } finally {
+            client.disconnect();
+        }
     }
 }

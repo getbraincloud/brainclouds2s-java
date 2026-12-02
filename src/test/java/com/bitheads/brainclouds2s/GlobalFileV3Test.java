@@ -7,23 +7,63 @@ package com.bitheads.brainclouds2s;
 
 import static org.junit.Assert.fail;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
+
 import org.json.JSONObject;
-import org.junit.FixMethodOrder;
 import org.junit.Test;
-import org.junit.runners.MethodSorters;
+import org.junit.runner.Description;
+import org.junit.runner.OrderWith;
+import org.junit.runner.manipulation.Ordering;
 
 /**
  * Integration tests for BrainCloudS2SGlobalFileV3.
  *
- * Tests run in ascending name order (test01_ ... test14_) to maintain the required
- * sequence: create folder → upload → query → mutate → cleanup.
+ * Tests run in SEQUENCE order (create folder → upload → query → mutate → cleanup).
  *
  * Shared state (treeId, fileId, fileVersion) is held in static fields because
  * JUnit creates a new class instance per test method while @Before/@After re-auth
  * each time.
  */
-@FixMethodOrder(MethodSorters.NAME_ASCENDING)
+@OrderWith(GlobalFileV3Test.InSequence.class)
 public class GlobalFileV3Test extends TestFixtureBase {
+
+    static final List<String> SEQUENCE = Arrays.asList(
+        "getGlobalFileList",
+        "lookupFolder",
+        "createFolder",
+        "uploadGlobalFile",
+        "getFileInfo",
+        "getFileInfoSimple",
+        "checkFilenameExists",
+        "checkFullpathFilenameExists",
+        "getGlobalCDNUrl",
+        "copyGlobalFile",
+        "moveGlobalFile",
+        "renameFolder",
+        "deleteGlobalFiles",
+        "deleteFolder");
+
+    public static class InSequence implements Ordering.Factory {
+        @Override
+        public Ordering create(Ordering.Context context) {
+            return new Ordering() {
+                @Override
+                protected List<Description> orderItems(Collection<Description> descriptions) {
+                    List<Description> ordered = new ArrayList<>(descriptions);
+                    ordered.sort((a, b) -> rank(a) - rank(b));
+                    return ordered;
+                }
+            };
+        }
+
+        private static int rank(Description d) {
+            int i = d.getMethodName() == null ? -1 : SEQUENCE.indexOf(d.getMethodName());
+            return i < 0 ? Integer.MAX_VALUE : i;
+        }
+    }
 
     // Static so they survive JUnit's per-test class instantiation
     private static String gfv3FolderTreeId = "";
@@ -34,7 +74,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 01 (parity: dotnet #8): SysGetGlobalFileList
     // -----------------------------------------------------------------------
     @Test
-    public void test01_sysGetGlobalFileList() {
+    public void getGlobalFileList() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysGetGlobalFileList("", true, tr);
         assertSuccess("SysGetGlobalFileList", tr.getResult(_s2sClient));
@@ -55,7 +95,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 02 (parity: dotnet #9): SysLookupFolder
     // -----------------------------------------------------------------------
     @Test
-    public void test02_sysLookupFolder() {
+    public void lookupFolder() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysLookupFolder("s2s_test_folder", tr);
         assertSuccess("SysLookupFolder", tr.getResult(_s2sClient));
@@ -65,7 +105,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 03 (parity: dotnet #10): SysCreateFolder — captures treeId
     // -----------------------------------------------------------------------
     @Test
-    public void test03_sysCreateFolder() {
+    public void createFolder() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysCreateFolder(
                 "s2s_test_folder", -1, "s2s_test_folder_2",
@@ -84,7 +124,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 04 (parity: dotnet #11): UploadGlobalFile — captures fileId / version
     // -----------------------------------------------------------------------
     @Test
-    public void test04_uploadGlobalFile() {
+    public void uploadGlobalFile() {
         byte[] fileData = "Hello from brainCloud S2S Java file upload test!".getBytes();
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().uploadGlobalFile(
@@ -107,7 +147,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 05 (parity: dotnet #12): SysGetFileInfo
     // -----------------------------------------------------------------------
     @Test
-    public void test05_sysGetFileInfo() {
+    public void getFileInfo() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysGetFileInfo(gfv3FileId, tr);
         assertSuccess("SysGetFileInfo", tr.getResult(_s2sClient));
@@ -117,7 +157,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 06 (parity: dotnet #13): SysGetFileInfoSimple
     // -----------------------------------------------------------------------
     @Test
-    public void test06_sysGetFileInfoSimple() {
+    public void getFileInfoSimple() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysGetFileInfoSimple(
                 "s2s_test_folder/s2s_test_folder_2", "s2s_test_file.txt", tr);
@@ -128,7 +168,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 07 (parity: dotnet #14): SysCheckFilenameExists
     // -----------------------------------------------------------------------
     @Test
-    public void test07_sysCheckFilenameExists() {
+    public void checkFilenameExists() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysCheckFilenameExists(
                 "s2s_test_folder/s2s_test_folder_2", "s2s_test_file.txt", tr);
@@ -139,7 +179,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 08 (parity: dotnet #15): SysCheckFullpathFilenameExists
     // -----------------------------------------------------------------------
     @Test
-    public void test08_sysCheckFullpathFilenameExists() {
+    public void checkFullpathFilenameExists() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysCheckFullpathFilenameExists(
                 "s2s_test_folder/s2s_test_folder_2/s2s_test_file.txt", tr);
@@ -150,7 +190,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 09 (parity: dotnet #16): SysGetGlobalCDNUrl
     // -----------------------------------------------------------------------
     @Test
-    public void test09_sysGetGlobalCDNUrl() {
+    public void getGlobalCDNUrl() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysGetGlobalCDNUrl(gfv3FileId, tr);
         assertSuccess("SysGetGlobalCDNUrl", tr.getResult(_s2sClient));
@@ -160,7 +200,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 10 (parity: dotnet #17): SysCopyGlobalFile
     // -----------------------------------------------------------------------
     @Test
-    public void test10_sysCopyGlobalFile() {
+    public void copyGlobalFile() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysCopyGlobalFile(
                 gfv3FileId, gfv3FileVersion, gfv3FolderTreeId, -1,
@@ -172,7 +212,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 11 (parity: dotnet #18): SysMoveGlobalFile
     // -----------------------------------------------------------------------
     @Test
-    public void test11_sysMoveGlobalFile() {
+    public void moveGlobalFile() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysMoveGlobalFile(
                 gfv3FileId, gfv3FileVersion, gfv3FolderTreeId, -1,
@@ -184,7 +224,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 12 (parity: dotnet #19): SysRenameFolder
     // -----------------------------------------------------------------------
     @Test
-    public void test12_sysRenameFolder() {
+    public void renameFolder() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysRenameFolder(
                 gfv3FolderTreeId, -1, "s2s_test_folder_renamed", tr);
@@ -195,7 +235,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 13 (parity: dotnet #20): SysDeleteGlobalFiles — cleanup files
     // -----------------------------------------------------------------------
     @Test
-    public void test13_sysDeleteGlobalFiles() {
+    public void deleteGlobalFiles() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysDeleteGlobalFiles(
                 gfv3FolderTreeId, "s2s_test_folder/s2s_test_folder_renamed", -1, true, tr);
@@ -206,7 +246,7 @@ public class GlobalFileV3Test extends TestFixtureBase {
     // Test 14 (parity: dotnet #21): SysDeleteFolder — cleanup folder
     // -----------------------------------------------------------------------
     @Test
-    public void test14_sysDeleteFolder() {
+    public void deleteFolder() {
         TestResult tr = new TestResult();
         _s2sClient.getGlobalFileV3().sysDeleteFolder(
                 gfv3FolderTreeId, "s2s_test_folder/s2s_test_folder_renamed", -1, true, tr);

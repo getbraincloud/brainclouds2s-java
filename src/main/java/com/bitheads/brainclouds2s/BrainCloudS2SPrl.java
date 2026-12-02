@@ -59,7 +59,10 @@ public class BrainCloudS2SPrl {
      * Returns true if the PRE_READY_LAUNCH environment variable is set to "true".
      */
     public boolean isPreReadyLaunch() {
-        String val = System.getenv("PRE_READY_LAUNCH");
+        return isPreReadyLaunch(System.getenv("PRE_READY_LAUNCH"));
+    }
+
+    static boolean isPreReadyLaunch(String val) {
         return val != null && val.equalsIgnoreCase("true");
     }
 
@@ -68,11 +71,14 @@ public class BrainCloudS2SPrl {
      * PRE_READY_LAUNCH_TIMEOUT_SECS environment variables. Defaults to 60.
      */
     public int getTimeoutSecs() {
-        String val = System.getenv("PRL_TIMEOUT_SECS");
+        return getTimeoutSecs(System.getenv("PRL_TIMEOUT_SECS"), System.getenv("PRE_READY_LAUNCH_TIMEOUT_SECS"));
+    }
+
+    static int getTimeoutSecs(String val, String legacyVal) {
         if (val != null) {
             try { return Integer.parseInt(val.trim()); } catch (NumberFormatException ignored) {}
         }
-        val = System.getenv("PRE_READY_LAUNCH_TIMEOUT_SECS");
+        val = legacyVal;
         if (val != null) {
             try { return Integer.parseInt(val.trim()); } catch (NumberFormatException ignored) {}
         }
@@ -84,8 +90,11 @@ public class BrainCloudS2SPrl {
      * Handles single-quoted and backslash-escaped JSON strings.
      */
     public JSONObject parseServerContext() {
+        return parseServerContext(System.getenv("SERVER_CONTEXT"));
+    }
+
+    static JSONObject parseServerContext(String val) {
         try {
-            String val = System.getenv("SERVER_CONTEXT");
             if (val == null || val.isEmpty()) return new JSONObject();
             val = val.trim();
             if (val.startsWith("'") && val.endsWith("'")) {

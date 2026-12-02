@@ -1,5 +1,7 @@
 package com.bitheads.brainclouds2s;
 
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import org.json.JSONException;
@@ -9,7 +11,6 @@ import org.junit.Test;
 public class RTTTest extends TestFixtureBase implements IRTTConnectCallback{
 	private boolean testComplete = false;
 	
-	private int successCount = 0;
 	
 	private IS2SCallback onPostChatMessageCallback = (BrainCloudS2S context, JSONObject jsonData) -> {
 		successCount++;
@@ -39,12 +40,31 @@ public class RTTTest extends TestFixtureBase implements IRTTConnectCallback{
 	};
 	
 	@Test
-	public void sendChatMessage() {
-		_s2sClient.enableRTT(this);	
-		
-		while(!testComplete) {
-			_s2sClient.runCallbacks();
-		}
+	public void disable() {
+		int[] connects = { 0 };
+		IRTTConnectCallback cb = new IRTTConnectCallback() {
+			public void rttConnectSuccess() { connects[0]++; }
+			public void rttConnectFailure(String errorMessage) { fail("RTT connect failed: " + errorMessage); }
+		};
+
+		_s2sClient.enableRTT(cb);
+		if (!pumpUntil(_s2sClient, () -> connects[0] == 1)) fail("Timeout enabling RTT");
+		assertTrue(_s2sClient.getRTTEnabled());
+
+		_s2sClient.disableRTT();
+		assertFalse("RTT still enabled", _s2sClient.getRTTEnabled());
+
+		_s2sClient.enableRTT(cb);
+		if (!pumpUntil(_s2sClient, () -> connects[0] == 2)) fail("Timeout re-enabling RTT");
+		assertTrue(_s2sClient.getRTTEnabled());
+		_s2sClient.disableRTT();
+	}
+
+	@Test
+	public void enableAndReceive() {
+		_s2sClient.enableRTT(this);
+
+		if (!pumpUntil(_s2sClient, () -> testComplete)) fail("Timeout waiting for RTT message");
 	}
 	
 	public void onRTTEnabled() {

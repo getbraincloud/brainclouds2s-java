@@ -7,6 +7,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -16,6 +17,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -30,6 +32,7 @@ public class BrainCloudS2S implements Runnable {
 	private static final int CLIENT_NETWORK_ERROR = 900;
 	private static final int CLIENT_NETWORK_ERROR_TIMEOUT = 90001;
     private static final int SERVER_SESSION_EXPIRED = 40365;
+    private static final int MAX_SESSION_RETRIES = 3;
     private static final int INVALID_RESPONSE = 40002;
 
     private static final int STATE_DISCONNECTED = 0;
@@ -57,7 +60,7 @@ public class BrainCloudS2S implements Runnable {
 
     private boolean _loggingEnabled = false;
     private boolean _showSecretLogs = false;
-    private static final String[] SENSITIVE_KEYS = { "secretKey", "serverSecret", "ApiKey", "secret", "token", "X-RTT-SECRET" };
+    private static final String[] SENSITIVE_KEYS = { "secretKey", "serverSecret", "ApiKey", "secret", "token", "X-RTT-SECRET", "sessionId" };
     private long _heartbeatSeconds = 1800;  // Default to 30 mins
     private List<Request> _requestQueue = new ArrayList<Request>();
 
@@ -70,6 +73,9 @@ public class BrainCloudS2S implements Runnable {
     
     private RTTComms _rttComms;
     private BrainCloudS2SGlobalFileV3 _globalFileV3;
+
+    // Test seam: replaces the HTTP round trip; the response still goes through runCallbacks.
+    Function<JSONObject, JSONObject> _transport = null;
 
     /**
      * Initialize BrainCloudS2S context
@@ -279,19 +285,30 @@ public class BrainCloudS2S implements Runnable {
         return allMessages;
     }
 
-    private JSONObject extractResponseAt(int index, JSONObject json) {
-
-        JSONObject response = null;
-        try {
-            JSONArray messageResponses = json.getJSONArray("messageResponses");
-            if (messageResponses.length() > 0) {
-                response = messageResponses.getJSONObject(0);
-            }
-        } catch (Exception e) {
-            logException("Error decoding response", e);
-            response = json;
+    // The message at index, else the packet itself (packet-level errors have no messageResponses).
+    private static JSONObject messageAt(int index, JSONObject packet) {
+        if (packet == null) return null;
+        JSONArray messageResponses = packet.optJSONArray("messageResponses");
+        if (messageResponses != null && messageResponses.length() > index) {
+            JSONObject message = messageResponses.optJSONObject(index);
+            if (message != null) return message;
         }
-        return response;
+        return packet;
+    }
+
+    private JSONObject extractResponseAt(int index, JSONObject packet) {
+        JSONObject message = messageAt(index, packet);
+        return message != null && message.has("status") ? message : generateError(CLIENT_NETWORK_ERROR, INVALID_RESPONSE, "Empty response");
+    }
+
+    /**
+     * True when the response reports SERVER_SESSION_EXPIRED, at message or packet level.
+     */
+    static boolean isSessionExpired(JSONObject packet) {
+        JSONObject message = messageAt(0, packet);
+        return message != null
+            && message.optInt("status", 200) != 200
+            && message.optInt("reason_code") == SERVER_SESSION_EXPIRED;
     }
 
     private JSONObject generateError(int statusCode, int reasonCode, String statusMessage) {
@@ -310,6 +327,7 @@ public class BrainCloudS2S implements Runnable {
     private void failAllRequests(JSONObject message) {
         List<Request> queue = new ArrayList<Request>(_requestQueue); // Create a copy
         _requestQueue.clear();
+        _retryCount = 0;
         for (int i = 0; i < queue.size(); i++) {
             Request request = queue.get(i);
 				callCallback(request.getCallback(), this, message);
@@ -352,42 +370,34 @@ public class BrainCloudS2S implements Runnable {
         allMessages.put("packetId", _packetId);
 
         sendRawRequest(allMessages, (BrainCloudS2S context, JSONObject rawResponse) -> {
+            JSONObject message = extractResponseAt(0, rawResponse);
             try {
-                if (rawResponse != null && rawResponse.has("messageResponses") && rawResponse.getJSONArray("messageResponses").length() > 0) {
+                if (message.optInt("status") == 200 && message != rawResponse) {
 
-                    JSONObject message = rawResponse.getJSONArray("messageResponses").getJSONObject(0);
+                    JSONObject data = message.getJSONObject(DATA);
 
-                    if (message.getInt("status") == 200) {
-                        
-                        JSONObject data = message.getJSONObject(DATA);
+                    _state = STATE_CONNECTED;
+                    _packetId = rawResponse.getLong("packetId") + 1;
+                    _sessionId = data.getString("sessionId");
 
-                        _state = STATE_CONNECTED;
-                        _packetId = rawResponse.getLong("packetId") + 1;
-                        _sessionId = data.getString("sessionId");
-
-                        // Start heart beat
-                        if (data.has("heartbeatSeconds")) {
-                            _heartbeatSeconds = data.getLong("heartbeatSeconds");
-                        }
-                        startHeartbeat();
-                    } else {
-                        failAllRequests(message);
-                        _state = STATE_DISCONNECTED;
+                    // Start heart beat
+                    if (data.has("heartbeatSeconds")) {
+                        _heartbeatSeconds = data.getLong("heartbeatSeconds");
                     }
-
-						  callCallback(callback, context, message);
+                    startHeartbeat();
                 } else {
-                    failAllRequests(null);
-                    disconnect();
-
-						  callCallback(callback, context, null);
+                    // Queued requests (incl. one awaiting re-auth) get the auth failure
+                    failAllRequests(message);
+                    _state = STATE_DISCONNECTED;
                 }
             } catch (JSONException e) {
-                failAllRequests(null);
+                logException("JSON ERROR in auth response", e);
+                message = generateError(CLIENT_NETWORK_ERROR, INVALID_RESPONSE, e.getMessage());
+                failAllRequests(message);
                 disconnect();
-
-					 callCallback(callback, context, null);
             }
+
+            callCallback(callback, context, message);
         });
     }
 
@@ -402,12 +412,11 @@ public class BrainCloudS2S implements Runnable {
     }
 
     private void reAuth() {
+        // On failure authenticate() has already failed the whole queue
         authenticate((BrainCloudS2S context, JSONObject response) -> {
-            if (response != null) {
-                if (_requestQueue.size() > 0) {
-                    Request nextRequest = _requestQueue.get(0);
-                    sendRequest(nextRequest.getJson(), nextRequest.getCallback());
-                }
+            if (_state == STATE_CONNECTED && _requestQueue.size() > 0) {
+                Request nextRequest = _requestQueue.get(0);
+                sendRequest(nextRequest.getJson(), nextRequest.getCallback());
             }
         });
     }
@@ -421,6 +430,16 @@ public class BrainCloudS2S implements Runnable {
 		}
 
 		stopHeartbeat(); // Will restart after request is done
+
+		if (_transport != null) {
+			logRequest(jsonRequest);
+			JSONObject response = _transport.apply(jsonRequest);
+			synchronized(_lock) {
+				_responseCode = HttpURLConnection.HTTP_OK;
+				_jsonResponse = response != null ? response : generateError(CLIENT_NETWORK_ERROR, CLIENT_NETWORK_ERROR, "Network error");
+			}
+			return;
+		}
 
 		_requestThread = new Thread(() -> {
 
@@ -488,41 +507,29 @@ public class BrainCloudS2S implements Runnable {
 	}
 
 	private void sendRequest(JSONObject jsonRequest, IS2SCallback callback) {
+		// Only a request sent with a session can expire; one sent before authenticate() just fails
+		boolean hadSession = _sessionId != null;
 		sendRawRequest(createPacket(jsonRequest), (BrainCloudS2S context, JSONObject response) -> {
 			_packetId++;
 
-			JSONObject jsonResponse = null;
-			if (response != null) {
-				jsonResponse = extractResponseAt(0, response);
+			// Expired: re-auth and resend this request, which stays at the head of the queue
+			if (hadSession && isSessionExpired(response) && _retryCount < MAX_SESSION_RETRIES) {
+				_retryCount++;
+				logString("Session expired, re-authenticating [retry:" + _retryCount + "]");
+				stopHeartbeat();
+				_packetId = 0;
+				_sessionId = null;
+				_state = STATE_DISCONNECTED;
+				reAuth();
+				return;
 			}
 
-			try {
-				// check for expired session
-				if (jsonResponse != null && jsonResponse.getInt("status") != 200 && 
-					jsonResponse.getInt("reason_code") == SERVER_SESSION_EXPIRED && _retryCount < 3) {
-
-					_retryCount++;
-					_packetId = 0;
-					_sessionId = null;
-					reAuth();
-					return;
-				}
-
-				if (_requestQueue.size() > 0) {
-					_requestQueue.remove(0); // Remove this request
-				}
-				_retryCount = 0;
-
-				callCallback(callback, this, jsonResponse);
+			if (_requestQueue.size() > 0) {
+				_requestQueue.remove(0); // Remove this request
 			}
-			catch (JSONException jse) {
-				logException("JSON ERROR in response", jse);
-				callCallback(callback, this, generateError(CLIENT_NETWORK_ERROR, INVALID_RESPONSE, jse.getMessage()));
-			}
-			catch (Exception e) {
-				logException("ERROR processing response", e);
-				callCallback(callback, this, generateError(CLIENT_NETWORK_ERROR, INVALID_RESPONSE, e.getMessage()));
-			}
+			_retryCount = 0;
+
+			callCallback(callback, this, extractResponseAt(0, response));
 
 			// Do next request in queue
 			if (/*_state == STATE_CONNECTED && */_requestQueue.size() > 0) {
@@ -537,7 +544,7 @@ public class BrainCloudS2S implements Runnable {
         String responseBody = "";
         try {
             // Get server response
-            BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()));
+            BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8));
             String line;
             StringBuilder builder = new StringBuilder();
             while ((line = reader.readLine()) != null) {
@@ -547,8 +554,9 @@ public class BrainCloudS2S implements Runnable {
         } catch (IOException e) {
             // In case of IOException we need to read body from ErrorSream
             try {
-                if (connection.getContentLengthLong() > 0) {
-                    BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getErrorStream()));
+                // Chunked error bodies have no content length
+                if (connection.getErrorStream() != null) {
+                    BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getErrorStream(), StandardCharsets.UTF_8));
                     String line;
                     StringBuilder builder = new StringBuilder();
                     while ((line = reader.readLine()) != null) {

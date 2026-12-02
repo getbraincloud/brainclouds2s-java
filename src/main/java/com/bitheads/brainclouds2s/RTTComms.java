@@ -347,6 +347,7 @@ public class RTTComms {
 				System.out.println("RTT WS onClose: " + reason + ", code: " + Integer.toString(code) + ", remote: "
 						+ Boolean.toString(remote));
 			}
+			if (this != webSocketClient) return; // A socket closed by disableRTT() must not tear down a newer one
 			switch (rttConnectionStatus) {
 				case REQUESTING_CONNECTION_INFO:
 				case CONNECTING:
@@ -367,6 +368,7 @@ public class RTTComms {
 		@Override
 		public void onError(Exception e) {
 			e.printStackTrace();
+			if (this != webSocketClient) return;
 			synchronized (callbackEventQueue) {
 				disconnect();
 				callbackEventQueue.add(new RTTCallback(RTTCallbackType.CONNECT_FAILURE, "webSocket onError"));

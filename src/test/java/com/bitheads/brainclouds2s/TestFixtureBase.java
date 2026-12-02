@@ -8,6 +8,7 @@ import java.io.FileReader;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 import org.json.JSONObject;
 import org.junit.After;
@@ -30,6 +31,54 @@ public class TestFixtureBase {
     }
 
     protected static BrainCloudS2S _s2sClient;
+
+    protected static final String TIME_READ = "{\"service\":\"time\",\"operation\":\"READ\",\"data\":{}}";
+    protected static final String BAD_OP = "{\"service\":\"timey\",\"operation\":\"READ_MUH_TIME\",\"data\":{}}";
+
+    protected int processedCount = 0;
+    protected int successCount = 0;
+
+    // A context against the test app that isn't authenticated yet.
+    protected static BrainCloudS2S newClient(boolean autoAuth, String serverSecret) {
+        loadIds();
+        BrainCloudS2S client = new BrainCloudS2S();
+        client.init(m_appId, m_serverName, serverSecret != null ? serverSecret : m_serverSecret, m_serverUrl, autoAuth);
+        client.setLogEnabled(true);
+        return client;
+    }
+
+    protected static String serverSecret() {
+        return m_serverSecret;
+    }
+
+    // Pumps callbacks until done or ~20s.
+    protected static boolean pumpUntil(BrainCloudS2S client, BooleanSupplier done) {
+        long start = System.currentTimeMillis();
+        while (!done.getAsBoolean()) {
+            if (System.currentTimeMillis() - start > 20 * 1000) return false;
+            client.runCallbacks();
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Queues all requests at once; fails unless every one calls back and expectedSuccess are 200.
+    protected void runQueued(BrainCloudS2S client, int expectedSuccess, String... requests) {
+        processedCount = 0;
+        successCount = 0;
+        IS2SCallback callback = (BrainCloudS2S context, JSONObject jsonData) -> {
+            if (jsonData != null && jsonData.optInt("status") == 200) successCount++;
+            processedCount++;
+        };
+        for (String r : requests) client.request(new JSONObject(r), callback);
+
+        if (!pumpUntil(client, () -> processedCount >= requests.length)) fail("Timeout, processed " + processedCount + "/" + requests.length);
+        if (successCount != expectedSuccess) fail("successCount " + successCount + " != " + expectedSuccess);
+    }
 
     /// <summary>
     /// Routine loads up brainCloud configuration info from "${PROJECT_ROOT}/ids.txt"
