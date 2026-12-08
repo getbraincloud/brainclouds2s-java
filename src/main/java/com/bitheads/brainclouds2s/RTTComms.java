@@ -4,7 +4,6 @@ import java.net.Socket;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Iterator;
 
 import org.java_websocket.client.WebSocketClient;
@@ -102,7 +101,6 @@ public class RTTComms {
 			}
 
 			try {
-				// No custom socket: the library's default wss path validates the cert chain and hostname.
 				webSocketClient = new WSClient(uri.toString());
 				webSocketClient.connect();
 			} catch (Exception e) {
