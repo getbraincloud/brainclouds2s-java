@@ -3,17 +3,8 @@ package com.bitheads.brainclouds2s;
 import java.net.Socket;
 import java.net.URI;
 import java.nio.ByteBuffer;
-import java.security.SecureRandom;
-import java.security.cert.CertificateException;
-import java.security.cert.X509Certificate;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Iterator;
-
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSocketFactory;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 
 import org.java_websocket.client.WebSocketClient;
 import org.java_websocket.handshake.ServerHandshake;
@@ -111,11 +102,6 @@ public class RTTComms {
 
 			try {
 				webSocketClient = new WSClient(uri.toString());
-
-				if (sslEnabled) {
-					setupSSL();
-				}
-
 				webSocketClient.connect();
 			} catch (Exception e) {
 				e.printStackTrace();
@@ -459,33 +445,6 @@ public class RTTComms {
 				System.out.println("RTT Disconnect:" + disconnectMessage.toString());
 			}
 		}
-	}
-
-	/***
-	 * Creates secure socket factory for the WebSocket connection.
-	 * @throws Exception
-	 */
-	private void setupSSL() throws Exception {
-
-		// Create a trust manager that does not validate certificate chains
-		TrustManager[] trustAllCerts = new TrustManager[] { new X509TrustManager() {
-			public java.security.cert.X509Certificate[] getAcceptedIssuers() {
-				return new java.security.cert.X509Certificate[] {};
-			}
-
-			public void checkClientTrusted(X509Certificate[] chain, String authType) throws CertificateException {
-			}
-
-			public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
-			}
-		} };
-
-		// Install the all-trusting trust manager
-		SSLContext sc = SSLContext.getInstance("TLS");
-		sc.init(null, trustAllCerts, new SecureRandom());
-		SSLSocketFactory factory = sc.getSocketFactory();
-
-		webSocketClient.setSocket(factory.createSocket());
 	}
 
 	/***
